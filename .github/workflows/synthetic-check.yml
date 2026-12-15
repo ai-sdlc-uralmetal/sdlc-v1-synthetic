@@ -1,22 +1,54 @@
-name: synthetic-check
+name: Synthetic baseline smoke
 on:
-  push:
-    branches:
-      - synthetic/candidate
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact reviewed synthetic candidate commit
+        required: true
+        type: string
 permissions: {}
 jobs:
-  synthetic-ci:
-    if: github.repository_id == '1496728187' && github.ref == 'refs/heads/synthetic/candidate'
+  synthetic-smoke:
+    if: >-
+      github.repository_id == '1496728187' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      REQUESTED_SHA: ${{ inputs.candidate_sha }}
+      APPROVED_CANDIDATE: 64bf5debcdbf5a793812d1b2f1080c592007cde2
+      APPROVED_CANDIDATE_TREE: 2105b802682fb9d9562f0229a2ec9d3076b65cba
     steps:
-      - name: Fetch exact public revision
+      - name: Verify the exact candidate and run trusted public checks
         shell: bash
         run: |
           set -euo pipefail
-          git init .
-          git fetch --no-tags --depth=1 https://github.com/ai-sdlc-uralmetal/sdlc-v1-synthetic.git "$GITHUB_SHA"
-          git checkout --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Public contract smoke tests
-        run: python3 -B -m unittest discover -s tests -v
+          umask 077
+          [[ "$GITHUB_REPOSITORY_ID" == 1496728187 && "$GITHUB_REPOSITORY" == ai-sdlc-uralmetal/sdlc-v1-synthetic ]]
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$REQUESTED_SHA" == "$APPROVED_CANDIDATE" ]]
+          scratch=$(mktemp -d "$RUNNER_TEMP/synthetic-smoke.XXXXXXXX")
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          url=https://github.com/ai-sdlc-uralmetal/sdlc-v1-synthetic.git
+          git -c init.templateDir= init --quiet "$scratch/repository"
+          git -C "$scratch/repository" -c credential.helper= fetch --quiet --depth=1 --no-tags --no-recurse-submodules "$url" \
+            'refs/heads/main:refs/remotes/verified/main' 'refs/heads/synthetic/candidate:refs/remotes/verified/candidate'
+          [[ $(git -C "$scratch/repository" rev-parse refs/remotes/verified/main) == "$GITHUB_SHA" ]]
+          [[ $(git -C "$scratch/repository" rev-parse refs/remotes/verified/candidate) == "$APPROVED_CANDIDATE" ]]
+          [[ $(git -C "$scratch/repository" rev-parse "$APPROVED_CANDIDATE^{tree}") == "$APPROVED_CANDIDATE_TREE" ]]
+          git -C "$scratch/repository" -c core.hooksPath=/dev/null checkout --quiet --detach "$APPROVED_CANDIDATE"
+          [[ $(git -C "$scratch/repository" rev-parse HEAD) == "$APPROVED_CANDIDATE" ]]
+          mkdir -p "$scratch/smoke/src" "$scratch/smoke/tests"
+          git -C "$scratch/repository" show "$GITHUB_SHA:tests/test_public_contract.py" > "$scratch/smoke/tests/test_public_contract.py"
+          install -m 0400 "$scratch/repository/src/parser.py" "$scratch/smoke/src/parser.py"
+          cd "$scratch/smoke"
+          sha256sum --strict -c <<'HASHES'
+          0361cd58f50f70cea9506fc59c13b3e169f3f154ee1a217688957d3fc16eda7a  src/parser.py
+          f066b5e235bfaa265ceaa1c421da4b6efdbceb9e5c99ffc8469a5ce592a04296  tests/test_public_contract.py
+          HASHES
+          printf 'trusted_workflow_sha=%s\ncandidate_sha=%s\ncandidate_tree=%s\n' \
+            "$GITHUB_SHA" "$APPROVED_CANDIDATE" "$APPROVED_CANDIDATE_TREE"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -S -B -c \
+            'import os, sys, unittest; sys.path.insert(0, os.getcwd()); suite = unittest.defaultTestLoader.discover("tests"); assert suite.countTestCases() == 3; sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())'
