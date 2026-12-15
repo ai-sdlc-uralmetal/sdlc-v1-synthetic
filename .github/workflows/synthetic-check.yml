@@ -1,0 +1,22 @@
+name: synthetic-check
+on:
+  push:
+    branches:
+      - synthetic/candidate
+permissions: {}
+jobs:
+  synthetic-ci:
+    if: github.repository_id == '1496728187' && github.ref == 'refs/heads/synthetic/candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact public revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git fetch --no-tags --depth=1 https://github.com/ai-sdlc-uralmetal/sdlc-v1-synthetic.git "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Public contract smoke tests
+        run: python3 -B -m unittest discover -s tests -v
