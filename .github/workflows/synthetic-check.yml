@@ -18,8 +18,8 @@ jobs:
     timeout-minutes: 5
     env:
       REQUESTED_SHA: ${{ inputs.candidate_sha }}
-      APPROVED_CANDIDATE: 56895f823c5c1d963a64f5f5a2228ebcd7add8bd
-      APPROVED_CANDIDATE_TREE: 10d0a09d1273f958b7b271bd9bab9becb3d3863c
+      APPROVED_CANDIDATE: 2de4520c54a93d2b328195e09e2f6f5d51685c36
+      APPROVED_CANDIDATE_TREE: 8b8068a328981d5b8bfb7a07ba81d6bcac3801d4
     steps:
       - name: Verify the exact candidate and run trusted public checks
         shell: bash
