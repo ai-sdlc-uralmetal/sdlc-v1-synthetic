@@ -25,6 +25,8 @@ def _decimal(value):
 
 
 def parse(text):
+    if not isinstance(text, str):
+        raise ValidationError("work request must be a string")
     fields = {}
     for line in text.splitlines():
         name, separator, value = line.partition(":")
