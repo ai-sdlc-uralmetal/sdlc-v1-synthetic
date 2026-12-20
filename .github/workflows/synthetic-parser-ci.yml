@@ -1,0 +1,60 @@
+name: Synthetic parser CI
+"on":
+  pull_request:
+    branches: [main]
+    types: [edited]
+permissions: {}
+jobs:
+  parser:
+    name: Synthetic parser / verified PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the requested merge revision and run parser tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY_ID" == 1496728187 && "$GITHUB_REPOSITORY" == ai-sdlc-uralmetal/sdlc-v1-synthetic ]]
+          [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_REF" =~ ^refs/pull/[0-9]+/merge$ ]]
+          read -r base head pr < <(python3 - "$GITHUB_EVENT_PATH" <<'PY'
+          import json, re, sys
+          e = json.load(open(sys.argv[1]))
+          p = e["pull_request"]
+          base, head = p["base"]["sha"], p["head"]["sha"]
+          marker = "Synthetic CI revision: " + head
+          assert all(re.fullmatch(r"[a-f0-9]{40}", s) for s in (base, head))
+          assert p["base"]["ref"] == "main" and p["head"]["repo"]["id"] == 1496728187
+          assert p["head"]["ref"].startswith("synthetic/")
+          assert marker in (p["body"] or "").splitlines()
+          assert marker not in (e["changes"]["body"]["from"] or "").splitlines()
+          print(base, head, int(e["number"]))
+          PY
+          )
+          [[ "$GITHUB_REF" == "refs/pull/$pr/merge" ]]
+          scratch=$(mktemp -d "$RUNNER_TEMP/synthetic-ci.XXXXXXXX")
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          repo="$scratch/repo"
+          git -c init.templateDir= init --quiet "$repo"
+          git -C "$repo" -c credential.helper= fetch --quiet --depth=2 --no-tags --no-recurse-submodules \
+            https://github.com/ai-sdlc-uralmetal/sdlc-v1-synthetic.git "$GITHUB_REF"
+          [[ $(git -C "$repo" rev-parse FETCH_HEAD) == "$GITHUB_SHA" ]]
+          [[ $(git -C "$repo" rev-parse "$GITHUB_SHA^1") == "$base" ]]
+          [[ $(git -C "$repo" rev-parse "$GITHUB_SHA^2") == "$head" ]]
+          paths=$(git -C "$repo" diff --name-only "$base" "$GITHUB_SHA")
+          case "$paths" in
+            .github/workflows/synthetic-parser-ci.yml|src/parser.py|$'src/parser.py\ntests/test_non_string_input.py') ;;
+            *) echo 'Unexpected PR paths'; exit 1 ;;
+          esac
+          mkdir -p "$scratch/check/src" "$scratch/check/tests"
+          git -C "$repo" show "$GITHUB_SHA:src/parser.py" > "$scratch/check/src/parser.py"
+          for test in test_public_contract.py test_numeric_fields.py; do
+            git -C "$repo" show "$base:tests/$test" > "$scratch/check/tests/$test"
+          done
+          if [[ "$paths" == *tests/test_non_string_input.py ]]; then
+            git -C "$repo" show "$GITHUB_SHA:tests/test_non_string_input.py" > "$scratch/check/tests/test_non_string_input.py"
+          fi
+          printf 'tested_merge=%s\ncandidate=%s\nbase=%s\n' "$GITHUB_SHA" "$head" "$base"
+          cd "$scratch/check"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -S -B -c \
+            'import os, sys, unittest; sys.path.insert(0, os.getcwd()); suite = unittest.defaultTestLoader.discover("tests"); assert suite.countTestCases() >= 6; sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())'
