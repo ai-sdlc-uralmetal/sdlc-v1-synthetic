@@ -1,0 +1,52 @@
+name: Synthetic PR validation
+"on":
+  pull_request:
+    types: [ready_for_review]
+    branches: [main]
+permissions: {}
+concurrency:
+  group: synthetic-pr-4
+  cancel-in-progress: false
+jobs:
+  synthetic-pr-4:
+    name: Synthetic parser / PR 4
+    if: github.repository_id == '1496728187' && github.event.number == 4 && github.event.pull_request.head.repo.id == 1496728187
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - name: Verify the GitHub merge commit and run six parser tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          expected_head=2de4520c54a93d2b328195e09e2f6f5d51685c36
+          [[ "$GITHUB_REPOSITORY_ID" == 1496728187 && "$GITHUB_REPOSITORY" == ai-sdlc-uralmetal/sdlc-v1-synthetic ]]
+          [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_REF" == refs/pull/4/merge && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$CANDIDATE_SHA" == "$expected_head" && "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          scratch=$(mktemp -d "$RUNNER_TEMP/synthetic-pr4.XXXXXXXX")
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+          repo="$scratch/repo"
+          git -c init.templateDir= init --quiet "$repo"
+          git -C "$repo" -c credential.helper= fetch --quiet --depth=2 --no-tags --no-recurse-submodules \
+            https://github.com/ai-sdlc-uralmetal/sdlc-v1-synthetic.git \
+            'refs/pull/4/merge:refs/remotes/verified/pr4'
+          [[ $(git -C "$repo" rev-parse refs/remotes/verified/pr4) == "$GITHUB_SHA" ]]
+          [[ $(git -C "$repo" rev-parse "$GITHUB_SHA^1") == "$BASE_SHA" ]]
+          [[ $(git -C "$repo" rev-parse "$GITHUB_SHA^2") == "$CANDIDATE_SHA" ]]
+          [[ $(git -C "$repo" diff --name-only "$BASE_SHA" "$GITHUB_SHA") == src/parser.py ]]
+          mkdir -p "$scratch/check/src" "$scratch/check/tests"
+          git -C "$repo" show "$GITHUB_SHA:src/parser.py" > "$scratch/check/src/parser.py"
+          git -C "$repo" show "$GITHUB_SHA:tests/test_public_contract.py" > "$scratch/check/tests/test_public_contract.py"
+          git -C "$repo" show "$GITHUB_SHA:tests/test_numeric_fields.py" > "$scratch/check/tests/test_numeric_fields.py"
+          cd "$scratch/check"
+          sha256sum --strict -c <<'HASHES'
+          522e5866bf5f82d1370b17cb96c17a4e09098101a5d7415952b3217cb936d4e6  src/parser.py
+          f066b5e235bfaa265ceaa1c421da4b6efdbceb9e5c99ffc8469a5ce592a04296  tests/test_public_contract.py
+          eab504d2f541fb5f65344c30b2945d79ae534312e4baa3000f54328475fb7979  tests/test_numeric_fields.py
+          HASHES
+          printf 'tested_merge=%s\ncandidate=%s\nbase=%s\n' "$GITHUB_SHA" "$CANDIDATE_SHA" "$BASE_SHA"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -I -S -B -c \
+            'import os, sys, unittest; sys.path.insert(0, os.getcwd()); suite = unittest.defaultTestLoader.discover("tests"); assert suite.countTestCases() == 6; sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())'
