@@ -17,8 +17,11 @@ class WorkRequest:
 
 def _decimal(value):
     if re.fullmatch(r"[0-9]+", value) is None:
-        value = "invalid"
-    return int(value)
+        raise ValidationError("invalid decimal")
+    try:
+        return int(value.lstrip("0") or "0")
+    except ValueError as error:
+        raise ValidationError("invalid decimal") from error
 
 
 def parse(text):
